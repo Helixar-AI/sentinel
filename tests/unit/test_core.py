@@ -90,3 +90,24 @@ class TestScanResult:
         r.add_finding(Finding("CFG-004", Severity.HIGH, "A", "B", "C"))
         r.add_finding(Finding("CFG-010", Severity.LOW, "A", "B", "C"))
         assert r.highest_severity == Severity.HIGH
+
+    def test_scan_result_defaults_are_independent(self):
+        a = ScanResult(module="pq", target="a")
+        b = ScanResult(module="pq", target="b")
+        a.assets.append(object())
+        a.metadata["k"] = "v"
+        assert b.assets == []
+        assert b.metadata == {}
+
+
+class TestFindingExtensions:
+    def test_finding_extension_defaults(self):
+        f = Finding("CFG-010", Severity.LOW, "No timeout", "Missing.", "config.json")
+        assert f.properties == {}
+        assert f.rule_version == ""
+
+    def test_finding_properties_are_independent(self):
+        a = Finding("CFG-010", Severity.LOW, "A", "B", "C")
+        b = Finding("CFG-010", Severity.LOW, "A", "B", "C")
+        a.properties["k"] = "v"
+        assert b.properties == {}

@@ -21,6 +21,10 @@ class Rule:
         self.rationale: str = data.get("rationale", "").strip()
         self.remediation: str = data.get("remediation", "").strip()
         self.reference: str = data.get("reference", "")
+        self.version: str = str(data.get("version", "1"))
+        self.severity_source: str = data.get("severity_source", "fixed")
+        if self.severity_source not in ("fixed", "policy"):
+            raise ValueError(f"{self.id}: unknown severity_source {self.severity_source!r}")
 
     def __repr__(self) -> str:
         return f"<Rule {self.id} [{self.severity.value}] {self.title!r}>"
@@ -31,11 +35,13 @@ class RuleRegistry:
         self._rules: List[Rule] = []
         self._by_id: Dict[str, Rule] = {}
         self._by_check_key: Dict[str, Rule] = {}
+        self.catalogue_version: str = ""
         self._load(path or _RULES_PATH)
 
     def _load(self, path: Path) -> None:
         with open(path, "r") as fh:
             data = yaml.safe_load(fh)
+        self.catalogue_version = str(data.get("catalogue_version", ""))
         for item in data.get("rules", []):
             rule = Rule(item)
             self._rules.append(rule)

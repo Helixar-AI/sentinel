@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Set
 
 import yaml
 
@@ -43,11 +43,58 @@ def _flatten_keys(d: Any, prefix: str = "") -> dict:
     return result
 
 
+def _error_line(exc: Exception) -> int:
+    """Line number of a JSON or YAML parse error; 1 when the parser gives none."""
+    if isinstance(exc, json.JSONDecodeError):
+        return exc.lineno
+    mark = getattr(exc, "problem_mark", None)
+    if mark is not None:
+        return int(mark.line) + 1
+    return 1
+
+
+def _parse_text(text: str, suffix: str) -> Any:
+    if suffix in (".yaml", ".yml"):
+        return yaml.safe_load(text) or {}
+    if suffix == ".json":
+        return json.loads(text)
+    # Any other suffix: JSON first, then YAML.
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return yaml.safe_load(text) or {}
+
+
+def load_config(path: Path) -> dict:
+    """Parse a config file into a dict.
+
+    A parse failure raises ValueError naming the file and line only. The
+    original exception is dropped because its message can quote the source,
+    which may hold key material.
+    """
+    path = Path(path)
+    try:
+        doc = _parse_text(path.read_text(), path.suffix.lower())
+    except OSError:
+        raise
+    except UnicodeDecodeError:
+        raise ValueError(f"{path}: parse error at line 1") from None
+    except Exception as exc:
+        raise ValueError(f"{path}: parse error at line {_error_line(exc)}") from None
+    return doc if isinstance(doc, dict) else {}
+
+
 class ConfigScanner:
     def __init__(self, rules: Optional[RuleRegistry] = None) -> None:
         self.rules = rules or RuleRegistry()
 
-    def _make_finding(self, check_key: str, location: str, detail: str) -> Optional[Finding]:
+    def _make_finding(
+        self,
+        check_key: str,
+        location: str,
+        detail: str,
+        properties: Optional[dict] = None,
+    ) -> Optional[Finding]:
         rule = self.rules.by_check_key(check_key)
         if rule is None:
             return None
@@ -59,33 +106,21 @@ class ConfigScanner:
             location=location,
             remediation=rule.remediation,
             reference=f"https://checklist.helixar.ai#{rule.reference}" if rule.reference else "",
+            rule_version=rule.version,
+            properties=dict(properties or {}),
         )
 
-    def scan(self, path: Path) -> ScanResult:
+    def scan(self, path: Path, skip_paths: Optional[Set[str]] = None) -> ScanResult:
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"Config file not found: {path}")
 
-        text = path.read_text()
-        suffix = path.suffix.lower()
-        if suffix in (".yaml", ".yml"):
-            config = yaml.safe_load(text) or {}
-        elif suffix == ".json":
-            config = json.loads(text)
-        else:
-            # Try JSON first, then YAML
-            try:
-                config = json.loads(text)
-            except json.JSONDecodeError:
-                config = yaml.safe_load(text) or {}
-
-        if not isinstance(config, dict):
-            config = {}
+        config = load_config(path)
 
         result = ScanResult(module="config", target=str(path))
 
         self._check_no_auth(config, result, path)
-        self._check_plaintext_secrets(config, result, path)
+        self._check_plaintext_secrets(config, result, path, skip_paths or set())
         self._check_wildcard_permissions(config, result, path)
         self._check_no_rate_limiting(config, result, path)
         self._check_debug_mode(config, result, path)
@@ -109,9 +144,13 @@ class ConfigScanner:
             if f:
                 result.add_finding(f)
 
-    def _check_plaintext_secrets(self, config: dict, result: ScanResult, path: Path) -> None:
+    def _check_plaintext_secrets(
+        self, config: dict, result: ScanResult, path: Path, skip_paths: Set[str]
+    ) -> None:
         flat = _flatten_keys(config)
         for key, value in flat.items():
+            if key in skip_paths:
+                continue
             if _SECRET_PATTERNS.search(key) and isinstance(value, str) and len(value) > 0:
                 # Skip obvious placeholder values
                 if value.lower() in ("", "null", "none", "false", "true", "env"):
@@ -121,6 +160,7 @@ class ConfigScanner:
                 f = self._make_finding(
                     "plaintext_secrets", str(path),
                     f"Possible plaintext secret at key '{key}'.",
+                    {"json_path": key},
                 )
                 if f:
                     result.add_finding(f)
