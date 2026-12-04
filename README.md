@@ -8,6 +8,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/Helixar-AI/sentinel?style=social)](https://github.com/Helixar-AI/sentinel/stargazers)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](https://github.com/Helixar-AI/sentinel/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/helixar-sentinel?color=blue)](https://pypi.org/project/helixar-sentinel)
 [![Marketplace](https://img.shields.io/badge/GitHub%20Action-Marketplace-2088FF?logo=github-actions&logoColor=white)](https://github.com/marketplace/actions/sentinel-mcp-security-scanner)
 
 Sentinel scans MCP server configurations, live endpoints, and Docker containers for security misconfigurations. It reports findings with severity ratings and remediation guidance, and integrates with CI/CD. An opt-in module also reports post-quantum readiness.
@@ -34,7 +35,7 @@ Sentinel scans MCP server configurations, live endpoints, and Docker containers 
 ## Installation
 
 ```bash
-pip install "git+https://github.com/Helixar-AI/sentinel@v1.1.0"
+pip install helixar-sentinel
 ```
 
 Endpoint scans with the pq module also need the TLS helper; see [TLS helper](#tls-helper).
