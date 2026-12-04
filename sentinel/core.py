@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 class Severity(str, Enum):
@@ -43,6 +43,8 @@ class Finding:
     location: str
     remediation: str = ""
     reference: str = ""
+    properties: Dict[str, str] = field(default_factory=dict)
+    rule_version: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.severity, str):
@@ -54,6 +56,9 @@ class ScanResult:
     module: str
     target: str
     findings: List[Finding] = field(default_factory=list)
+    # Cryptographic assets (sentinel.pq.assets.CryptoAsset); typed Any to avoid an import cycle.
+    assets: List[Any] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_findings(self) -> bool:

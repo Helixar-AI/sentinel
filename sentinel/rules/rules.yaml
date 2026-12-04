@@ -1,5 +1,7 @@
-# sentinel rules — 26 checks across config, probe, container modules
+# sentinel rules: 37 checks across config, probe, container and pq modules
 # Each rule has: id, module, severity, check_key, title, rationale, remediation, reference
+
+catalogue_version: "2026.12.0"
 
 rules:
 
@@ -344,3 +346,148 @@ rules:
       Use unprivileged ports (>= 1024) for the MCP service. Remove exposure
       of ports 22, 2375, and 2376. Use SSH tunnels or VPNs for admin access.
     reference: net-005
+
+  # ── PQ module (11 checks) ──────────────────────────────────────────────────
+
+  - id: SEN-PQ-001
+    module: pq
+    severity: HIGH
+    severity_source: fixed
+    version: "1"
+    check_key: pq_001
+    title: TLS 1.3 not supported
+    rationale: >
+      The endpoint does not complete a TLS 1.3 handshake. Hybrid post-quantum key exchange is only defined for TLS 1.3.
+    remediation: >
+      Enable TLS 1.3 on the endpoint and its TLS terminator.
+    reference: pq-001
+
+  - id: SEN-PQ-002
+    module: pq
+    severity: HIGH
+    severity_source: fixed
+    version: "1"
+    check_key: pq_002
+    title: No hybrid post-quantum key exchange supported
+    rationale: >
+      The endpoint rejects a TLS 1.3 handshake that offers only hybrid ML-KEM groups. Session keys stay exposed to harvest-now, decrypt-later collection.
+    remediation: >
+      Enable X25519MLKEM768 (or SecP256r1MLKEM768 / SecP384r1MLKEM1024) on the TLS terminator. Current Go, Caddy, BoringSSL and OpenSSL 3.5+ support it.
+    reference: pq-002
+
+  - id: SEN-PQ-003
+    module: pq
+    severity: LOW
+    severity_source: fixed
+    version: "1"
+    check_key: pq_003
+    title: Hybrid supported, but server negotiates a classical group when both are offered
+    rationale: >
+      The server supports hybrid key exchange but prefers a classical group when a client offers both.
+    remediation: >
+      Configure the server's group preference to rank hybrid groups first.
+    reference: pq-003
+
+  - id: SEN-PQ-004
+    module: pq
+    severity: MEDIUM
+    severity_source: policy
+    version: "1"
+    check_key: pq_004
+    title: Certificate key or signature in a classical or deprecated class
+    rationale: >
+      A certificate in the served chain uses a quantum-vulnerable or deprecated key or signature algorithm. Severity follows the classification of the weakest algorithm found.
+    remediation: >
+      Plan a move to post-quantum or composite certificates as CA support arrives; replace deprecated algorithms (RSA below 2048, SHA-1) now.
+    reference: pq-004
+
+  - id: SEN-PQ-005
+    module: pq
+    severity: INFO
+    severity_source: fixed
+    version: "1"
+    check_key: pq_005
+    title: Authorisation chain not discoverable
+    rationale: >
+      The MCP authorisation discovery chain could not be followed to the end without credentials. The detail names the stage where it stopped.
+    remediation: >
+      Publish RFC 9728 protected resource metadata and RFC 8414 authorisation server metadata, as the MCP authorisation specification describes.
+    reference: pq-005
+
+  - id: SEN-PQ-006
+    module: pq
+    severity: MEDIUM
+    severity_source: policy
+    version: "1"
+    check_key: pq_006
+    title: No post-quantum token-signing key in JWKS
+    rationale: >
+      None of the token-signing keys published in the JWKS is post-quantum or composite, so issued tokens rely only on quantum-vulnerable signatures.
+    remediation: >
+      Add an ML-DSA (RFC 9964) or composite signing key to the JWKS and issue tokens with it.
+    reference: pq-006
+
+  - id: SEN-PQ-007
+    module: pq
+    severity: CRITICAL
+    severity_source: policy
+    version: "1"
+    check_key: pq_007
+    title: Deprecated or unsafe token algorithm (none, RSA below 2048)
+    rationale: >
+      A token signing algorithm that provides no or weak integrity is advertised or used: alg none, or an RSA key below 2048 bits.
+    remediation: >
+      Remove alg none from every advertised list and retire RSA keys below 2048 bits.
+    reference: pq-007
+
+  - id: SEN-PQ-008
+    module: pq
+    severity: CRITICAL
+    severity_source: fixed
+    version: "1"
+    check_key: pq_008
+    title: Private key or certificate embedded in agent or MCP config
+    rationale: >
+      Key material is stored inline in an agent or MCP configuration file. A private key there is a credential exposure; certificates and public keys are recorded at INFO.
+    remediation: >
+      Move private keys to a secrets manager or OS keychain and reference them indirectly.
+    reference: pq-008
+
+  - id: SEN-PQ-009
+    module: pq
+    severity: LOW
+    severity_source: fixed
+    version: "1"
+    check_key: pq_009
+    title: Classical SSH key referenced by agent config
+    rationale: >
+      An agent configuration uses or references an SSH key with a quantum-vulnerable algorithm.
+    remediation: >
+      Track SSH keys for migration once post-quantum SSH signatures are available in your tooling.
+    reference: pq-009
+
+  - id: SEN-PQ-010
+    module: pq
+    severity: INFO
+    severity_source: fixed
+    version: "1"
+    check_key: pq_010
+    title: Agent token in config signed with a classical algorithm
+    rationale: >
+      A token stored in an agent configuration is signed with a quantum-vulnerable algorithm. The token value is not recorded.
+    remediation: >
+      Prefer short-lived tokens issued at runtime and plan a move to post-quantum or composite token signatures.
+    reference: pq-010
+
+  - id: SEN-PQ-ERR
+    module: pq
+    severity: INFO
+    severity_source: fixed
+    version: "1"
+    check_key: pq_err
+    title: PQ TLS check could not run
+    rationale: >
+      A TLS check for a host could not complete, so its transport posture is unknown. The detail names the host and cause.
+    remediation: >
+      Check network reachability and that the sentinel-tlsprobe helper is installed, then re-run.
+    reference: pq-err

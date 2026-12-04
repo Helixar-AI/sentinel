@@ -31,6 +31,7 @@ class ContainerScanner:
             location=location,
             remediation=rule.remediation,
             reference=f"https://checklist.helixar.ai#{rule.reference}" if rule.reference else "",
+            rule_version=rule.version,
         )
 
     def scan(self, target: str) -> ScanResult:
@@ -64,6 +65,7 @@ class ContainerScanner:
                 title="Container/image not found",
                 detail=f"Could not find container or image: {target}",
                 location=target,
+                rule_version="1",
             ))
             return result
 

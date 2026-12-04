@@ -32,6 +32,7 @@ class ProbeScanner:
             location=location,
             remediation=rule.remediation,
             reference=f"https://checklist.helixar.ai#{rule.reference}" if rule.reference else "",
+            rule_version=rule.version,
         )
 
     def scan(self, endpoint: str, timeout: int = 10) -> ScanResult:
@@ -63,6 +64,7 @@ class ProbeScanner:
                 title="Endpoint unreachable",
                 detail=str(exc),
                 location=endpoint,
+                rule_version="1",
             ))
             return result
 

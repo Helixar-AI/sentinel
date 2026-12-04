@@ -6,9 +6,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
+from sentinel.cli import cli
 from sentinel.core import ScanResult, Severity
-from sentinel.modules.config import ConfigScanner
+from sentinel.modules.config import ConfigScanner, load_config
 from tests.fixtures.configs import INSECURE_CONFIG, SECURE_CONFIG
 
 
@@ -222,3 +224,103 @@ class TestTimeout:
         path = write_json({"timeout_seconds": 30})
         result = self.scanner.scan(path)
         assert "CFG-010" not in self.ids(result)
+
+
+class TestLoadConfig:
+    def test_json_suffix_parsed_as_json(self, tmp_path):
+        path = tmp_path / "c.json"
+        path.write_text('{"a": {"b": 1}}')
+        assert load_config(path) == {"a": {"b": 1}}
+
+    @pytest.mark.parametrize("suffix", [".yaml", ".yml"])
+    def test_yaml_suffix_parsed_as_yaml(self, tmp_path, suffix):
+        path = tmp_path / f"c{suffix}"
+        path.write_text("a:\n  b: 1\n")
+        assert load_config(path) == {"a": {"b": 1}}
+
+    def test_other_suffix_tries_json_then_yaml(self, tmp_path):
+        as_json = tmp_path / "c.conf"
+        as_json.write_text('{"a": 1}')
+        as_yaml = tmp_path / "d.conf"
+        as_yaml.write_text("a: 1\n")
+        assert load_config(as_json) == {"a": 1}
+        assert load_config(as_yaml) == {"a": 1}
+
+    def test_empty_and_non_mapping_documents_give_empty_dict(self, tmp_path):
+        empty = tmp_path / "e.yaml"
+        empty.write_text("")
+        listed = tmp_path / "l.json"
+        listed.write_text("[1, 2]")
+        assert load_config(empty) == {}
+        assert load_config(listed) == {}
+
+    def test_json_parse_error_names_line_only(self, tmp_path):
+        path = tmp_path / "bad.json"
+        path.write_text('{\n  "marker-source-text": \n')
+        with pytest.raises(ValueError) as excinfo:
+            load_config(path)
+        assert str(excinfo.value) == f"{path}: parse error at line 3"
+        assert excinfo.value.__suppress_context__ is True
+
+    def test_yaml_parse_error_names_line_only(self, tmp_path):
+        path = tmp_path / "bad.yaml"
+        path.write_text("ok: 1\nmarker-source-text: [unclosed\n")
+        with pytest.raises(ValueError) as excinfo:
+            load_config(path)
+        assert str(excinfo.value).startswith(f"{path}: parse error at line ")
+        assert "marker-source-text" not in str(excinfo.value)
+
+    def test_other_suffix_parse_error(self, tmp_path):
+        path = tmp_path / "bad.conf"
+        path.write_text("a: [unclosed\n")
+        with pytest.raises(ValueError, match="parse error at line"):
+            load_config(path)
+
+    def test_scanner_scan_uses_load_config_error(self, tmp_path):
+        path = tmp_path / "bad.json"
+        path.write_text("{")
+        with pytest.raises(ValueError, match="parse error at line"):
+            ConfigScanner().scan(path)
+
+
+class TestConfigParseErrorCli:
+    def test_config_command_exits_2_with_message(self, tmp_path):
+        path = tmp_path / "bad.yaml"
+        path.write_text("marker-source-text: [unclosed\n")
+        result = CliRunner().invoke(cli, ["config", str(path)])
+        assert result.exit_code == 2
+        assert f"{path}: parse error at line" in result.output
+        assert "marker-source-text" not in result.output
+
+    def test_scan_command_exits_2_with_message(self, tmp_path):
+        path = tmp_path / "bad.json"
+        path.write_text("{")
+        result = CliRunner().invoke(cli, ["scan", "--config", str(path)])
+        assert result.exit_code == 2
+        assert f"{path}: parse error at line" in result.output
+
+
+class TestPlaintextSecretSkipPaths:
+    def _scan(self, tmp_path, doc, **kwargs):
+        path = tmp_path / "c.json"
+        path.write_text(json.dumps(doc))
+        result = ConfigScanner().scan(path, **kwargs)
+        return [f for f in result.findings if f.rule_id == "CFG-002"]
+
+    def test_cfg002_skip_paths_reports_next_secret(self, tmp_path):
+        doc = {"a": {"private_key": "-----BEGIN X-----"}, "b": {"api_key": "x1"}}
+        first = self._scan(tmp_path, doc)
+        assert len(first) == 1 and first[0].properties["json_path"] == "a.private_key"
+        skipped = self._scan(tmp_path, doc, skip_paths={"a.private_key"})
+        assert len(skipped) == 1
+        assert skipped[0].properties["json_path"] == "b.api_key"
+        assert "b.api_key" in skipped[0].detail
+
+    def test_cfg002_skip_paths_covering_every_secret_gives_no_finding(self, tmp_path):
+        doc = {"a": {"private_key": "k"}}
+        assert self._scan(tmp_path, doc, skip_paths={"a.private_key"}) == []
+
+    def test_cfg002_records_json_path(self, tmp_path):
+        found = self._scan(tmp_path, {"server": {"env": {"API_TOKEN": "abc123"}}})
+        assert len(found) == 1
+        assert found[0].properties == {"json_path": "server.env.API_TOKEN"}
