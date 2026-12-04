@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -20,8 +21,6 @@ _NOT_AFTER = datetime.datetime(2036, 1, 1)
 
 
 def _new_key(spec: str):
-    if spec == "rsa1024":
-        return rsa.generate_private_key(65537, 1024)
     if spec == "rsa2048":
         return rsa.generate_private_key(65537, 2048)
     if spec == "p256":
@@ -52,7 +51,7 @@ def _build(subject: str, subject_key, issuer: str, signing_key, ca: bool) -> x50
 def make_chain(leaf: str, inter: Optional[str] = None) -> List[bytes]:
     """DER certificates, leaf first.
 
-    Key specs are ``rsa1024``, ``rsa2048``, ``p256`` and ``p384``. Without
+    Key specs are ``rsa2048``, ``p256`` and ``p384``. Without
     ``inter`` the leaf is self-signed and the chain has one entry. With it, the
     leaf is signed by a CA holding a key of that spec.
     """
@@ -66,6 +65,15 @@ def make_chain(leaf: str, inter: Optional[str] = None) -> List[bytes]:
             _build("inter.test", inter_key, "inter.test", inter_key, ca=True),
         ]
     return [c.public_bytes(serialization.Encoding.DER) for c in certs]
+
+
+def load_pem_chain(name: str) -> List[bytes]:
+    """DER certificates from a public-only PEM fixture in ``data/``, in file order."""
+    text = (Path(__file__).parent / "data" / name).read_text(encoding="ascii")
+    blocks = re.findall(
+        r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, flags=re.DOTALL
+    )
+    return [base64.b64decode("".join(block.split())) for block in blocks]
 
 
 def _encode_oid(dotted: str) -> bytes:

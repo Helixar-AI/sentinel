@@ -8,7 +8,7 @@ from cryptography.x509.oid import ObjectIdentifier
 from sentinel.pq.assets import algorithm_asset
 from sentinel.pq.certs import evaluate_chain
 from sentinel.pq.classify import AlgClass, classify_tls_group
-from tests.unit.pq.helpers import make_chain, patch_sig_oid
+from tests.unit.pq.helpers import load_pem_chain, make_chain, patch_sig_oid
 
 LOCATION = "127.0.0.1:443"
 SHA256_RSA = "1.2.840.113549.1.1.11"
@@ -40,7 +40,7 @@ def test_p256_leaf_004_candidate():
 
 
 def test_rsa1024_leaf_classified_deprecated():
-    _, findings = _evaluate(make_chain("rsa1024", "p384"))
+    _, findings = _evaluate(load_pem_chain("chain_rsa1024_leaf_p384_issuer.pem"))
     assert ("RSA-1024", AlgClass.DEPRECATED) in _classes(findings[0])
     assert "RSA-1024 (deprecated)" in findings[0].detail
 
