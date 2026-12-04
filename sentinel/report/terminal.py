@@ -1,9 +1,15 @@
 """Terminal output renderer — Rich if available, plain fallback."""
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List
 
 from sentinel.core import ScanResult, Severity
+
+_SCOPE_LISTS = (
+    ("checked", "Checked"),
+    ("not_checked", "Not checked"),
+    ("does_not_prove", "Does not prove"),
+)
 
 _SEVERITY_COLORS = {
     Severity.CRITICAL: "bold red",
@@ -20,6 +26,30 @@ _SEVERITY_ICONS = {
     Severity.LOW: "[ LOW]",
     Severity.INFO: "[INFO]",
 }
+
+
+def _backend_text(metadata: Dict[str, Any]) -> str:
+    backend = metadata.get("backend") or {}
+    return f"{backend.get('name', 'unknown')} {backend.get('version', '')}".strip()
+
+
+def _scope_lines(result: ScanResult) -> List[str]:
+    """Plain lines for a result's scope block; empty when it carries no scope."""
+    scope = result.metadata.get("scope")
+    if not scope:
+        return []
+    lines = ["  Scope"]
+    for key, heading in _SCOPE_LISTS:
+        lines.append(f"    {heading}:")
+        items = scope.get(key) or []
+        lines.extend(f"      - {item}" for item in items)
+        if not items:
+            lines.append("      (none)")
+    lines.append(f"    Backend: {_backend_text(result.metadata)}")
+    incomplete = result.metadata.get("incomplete") or []
+    if incomplete:
+        lines.append(f"    Incomplete: {'; '.join(incomplete)}")
+    return lines
 
 
 def render(results: List[ScanResult], use_rich: bool = True) -> None:
@@ -60,6 +90,11 @@ def render_to_string(results: List[ScanResult]) -> str:
                     lines.append(f"         Fix: {f.remediation[:100]}")
                 lines.append("")
 
+        scope_lines = _scope_lines(result)
+        if scope_lines:
+            lines.append("")
+            lines.extend(scope_lines)
+
     counts: dict = {s: 0 for s in Severity}
     for result in results:
         for finding in result.findings:
@@ -81,6 +116,19 @@ def _render_plain(results: List[ScanResult]) -> None:
     print(render_to_string(results))
 
 
+def _print_scope_rich(console: Any, result: ScanResult) -> None:
+    from rich.markup import escape
+
+    lines = _scope_lines(result)
+    if not lines:
+        return
+    console.print()
+    console.print(f"[bold]{escape(lines[0].strip())}[/bold]")
+    for line in lines[1:]:
+        console.print(escape(line), highlight=False)
+    console.print()
+
+
 def _render_rich(results: List[ScanResult]) -> None:
     from rich import box
     from rich.console import Console
@@ -100,6 +148,7 @@ def _render_rich(results: List[ScanResult]) -> None:
         if not result.findings:
             console.print("  [green]No findings.[/green]")
             console.print()
+            _print_scope_rich(console, result)
             continue
 
         table = Table(box=box.SIMPLE, show_header=True, header_style="bold")
@@ -118,6 +167,7 @@ def _render_rich(results: List[ScanResult]) -> None:
             )
 
         console.print(table)
+        _print_scope_rich(console, result)
 
     # Summary
     counts: dict = {s: 0 for s in Severity}

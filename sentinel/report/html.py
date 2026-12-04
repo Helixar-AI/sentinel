@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
 from sentinel.core import ScanResult, Severity
 
@@ -45,6 +45,12 @@ _HTML_TEMPLATE = """\
             color: #fff; display: inline-block; }}
     .detail {{ color: #94a3b8; font-size: 0.8rem; }}
     .remediation {{ color: #64748b; font-size: 0.8rem; margin-top: 4px; }}
+    .scope {{ margin-top: 16px; padding: 12px 16px; background: #1e293b;
+              border-radius: 8px; font-size: 0.8rem; color: #94a3b8; }}
+    .scope h3 {{ font-size: 0.875rem; color: #f1f5f9; margin-bottom: 4px; }}
+    .scope h4 {{ font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
+                 margin-top: 8px; }}
+    .scope ul {{ margin-left: 20px; }}
     footer {{ background: #1e293b; border-top: 1px solid #334155; padding: 20px 40px;
               text-align: center; color: #64748b; font-size: 0.8rem; }}
     footer a {{ color: #38bdf8; text-decoration: none; }}
@@ -70,9 +76,10 @@ _HTML_TEMPLATE = """\
 """
 
 
-def render(results: List[ScanResult]) -> str:
+def render(results: List[ScanResult], scan_time: Optional[datetime] = None) -> str:
     """Return a complete HTML report as a string."""
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    when = scan_time if scan_time is not None else datetime.now(timezone.utc)
+    timestamp = when.strftime("%Y-%m-%d %H:%M UTC")
     total_findings = sum(len(r.findings) for r in results)
 
     counts: dict = {s: 0 for s in Severity}
@@ -137,6 +144,7 @@ def render(results: List[ScanResult]) -> str:
 <div class="module-section">
   <div class="module-title">{_html_escape(result.module)} &rarr; {_html_escape(result.target)}</div>
   {rows}
+  {_scope_html(result)}
 </div>""")
 
     return _HTML_TEMPLATE.format(
@@ -146,6 +154,33 @@ def render(results: List[ScanResult]) -> str:
         summary_badges="\n    ".join(badges),
         module_sections="\n".join(sections),
     )
+
+
+_SCOPE_LISTS = (
+    ("checked", "Checked"),
+    ("not_checked", "Not checked"),
+    ("does_not_prove", "Does not prove"),
+)
+
+
+def _scope_html(result: ScanResult) -> str:
+    """The scope block for a result whose metadata carries a scope; else empty."""
+    scope = result.metadata.get("scope")
+    if not scope:
+        return ""
+    parts = ['<div class="scope">', "<h3>Scope</h3>"]
+    for key, heading in _SCOPE_LISTS:
+        items = "".join(f"<li>{_html_escape(str(i))}</li>" for i in scope.get(key) or [])
+        parts.append(f"<h4>{heading}</h4><ul>{items or '<li>(none)</li>'}</ul>")
+    backend = result.metadata.get("backend") or {}
+    label = f"{backend.get('name', 'unknown')} {backend.get('version', '')}".strip()
+    parts.append(f"<p>Backend: {_html_escape(label)}</p>")
+    incomplete = result.metadata.get("incomplete") or []
+    if incomplete:
+        joined = _html_escape("; ".join(str(i) for i in incomplete))
+        parts.append(f"<p>Incomplete: {joined}</p>")
+    parts.append("</div>")
+    return "\n  ".join(parts)
 
 
 def _html_escape(text: str) -> str:
