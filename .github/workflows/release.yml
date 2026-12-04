@@ -1,0 +1,75 @@
+name: Release
+
+# Publishes helixar-sentinel to PyPI when a GitHub release is published.
+# PyPI trusts this workflow and the `pypi` environment (trusted publishing),
+# so no API token is stored in the repository.
+# workflow_dispatch publishes an existing release tag, for example one that
+# was released before this workflow existed.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (for example v1.1.0)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    # Only Sentinel release tags (vX.Y.Z); the Go helper's module tags are not Python releases.
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Check the package version matches the tag
+        run: |
+          version=$(python -c "import re,sys; print(re.search(r'__version__ = \"([^\"]+)\"', open('sentinel/__init__.py').read()).group(1))")
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::sentinel.__version__ is ${version}, but the tag is ${TAG}"
+            exit 1
+          fi
+          ls dist/ | grep -qx "helixar_sentinel-${version}-py3-none-any.whl"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/helixar-sentinel/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
