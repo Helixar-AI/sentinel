@@ -43,11 +43,19 @@ def _scan_config_or_exit(config_path: str, skip_paths: Optional[Set[str]] = None
         sys.exit(2)
 
 
-def _write_output(results, fmt: str, output: Optional[str], scan_time: datetime) -> None:
+def _write_output(
+    results,
+    fmt: str,
+    output: Optional[str],
+    scan_time: datetime,
+    sarif_anchor: Optional[str] = None,
+) -> None:
     if fmt == "html":
         content = html_report.render(results, scan_time=scan_time)
     elif fmt == "sarif":
-        content = sarif_report.render_sarif_string(results, scan_time=scan_time)
+        content = sarif_report.render_sarif_string(
+            results, scan_time=scan_time, sarif_anchor=sarif_anchor
+        )
     elif fmt == "json":
         content = sarif_report.render_json_string(results, scan_time=scan_time)
     else:
@@ -190,10 +198,18 @@ def _discover_configs(pq_scanner) -> list:
 
 
 def _write_side_outputs(
-    results, sarif_path: Optional[str], cbom_path: Optional[str], scan_time: datetime
+    results,
+    sarif_path: Optional[str],
+    cbom_path: Optional[str],
+    scan_time: datetime,
+    sarif_anchor: Optional[str] = None,
 ) -> None:
     if sarif_path:
-        Path(sarif_path).write_text(sarif_report.render_sarif_string(results, scan_time=scan_time))
+        Path(sarif_path).write_text(
+            sarif_report.render_sarif_string(
+                results, scan_time=scan_time, sarif_anchor=sarif_anchor
+            )
+        )
         click.echo(f"SARIF written to: {sarif_path}", err=True)
     if cbom_path:
         from sentinel.report.cbom import render_cbom_string
@@ -218,6 +234,14 @@ def _write_side_outputs(
 @click.option("--output", default=None)
 @click.option(
     "--sarif", "sarif_path", default=None, type=click.Path(), help="Also write SARIF here."
+)
+@click.option(
+    "--sarif-anchor",
+    "sarif_anchor",
+    default="README.md",
+    show_default=True,
+    type=click.Path(),
+    help="Repository file that endpoint findings are anchored to in SARIF.",
 )
 @click.option(
     "--cbom",
@@ -249,6 +273,7 @@ def scan(
     fmt: str,
     output: Optional[str],
     sarif_path: Optional[str],
+    sarif_anchor: str,
     cbom_path: Optional[str],
     discover: bool,
     pq_policy: Optional[str],
@@ -331,8 +356,8 @@ def scan(
         scanner_c = ContainerScanner()
         results.append(scanner_c.scan(container_target))
 
-    _write_output(results, fmt, output, scan_time)
-    _write_side_outputs(results, sarif_path, cbom_path, scan_time)
+    _write_output(results, fmt, output, scan_time, sarif_anchor)
+    _write_side_outputs(results, sarif_path, cbom_path, scan_time, sarif_anchor)
 
     if _should_fail(results, fail_on):
         sys.exit(1)

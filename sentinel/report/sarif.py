@@ -116,11 +116,20 @@ def _endpoint_uri(location: str) -> Tuple[str, str]:
     return f"{parts.scheme}://{host}:{port}/", f"{host}:{port}"
 
 
-def _location_for(f: Finding) -> Tuple[Dict[str, Any], Dict[str, str]]:
+DEFAULT_SARIF_ANCHOR = "README.md"
+
+
+def _location_for(
+    f: Finding, anchor: str = DEFAULT_SARIF_ANCHOR
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """Return the SARIF location and any extra result properties for a finding.
 
     Only findings carrying ``location_kind`` get the file, env file or endpoint
     treatment; every other finding keeps its location text as the uri.
+
+    GitHub Code Scanning accepts only file locations, so an endpoint finding is
+    anchored to a repository file. The endpoint itself is carried by the logical
+    location and by ``properties.endpoint``.
     """
     kind = f.properties.get("location_kind")
     extra: Dict[str, str] = {}
@@ -132,8 +141,10 @@ def _location_for(f: Finding) -> Tuple[Dict[str, Any], Dict[str, str]]:
         uri = _file_uri(file_part)
         extra["env_key"] = key
     elif kind == "endpoint":
-        uri, name = _endpoint_uri(f.location)
+        endpoint, name = _endpoint_uri(f.location)
+        uri = _file_uri(anchor)
         logical = [{"name": name, "kind": "resource"}]
+        extra["endpoint"] = endpoint
     else:
         uri = f.location
     location: Dict[str, Any] = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
@@ -142,12 +153,29 @@ def _location_for(f: Finding) -> Tuple[Dict[str, Any], Dict[str, str]]:
     return location, extra
 
 
+def _message_text(f: Finding, extra: Dict[str, str]) -> str:
+    """The finding detail, prefixed with the endpoint when it does not name the host."""
+    endpoint = extra.get("endpoint")
+    if endpoint is None:
+        return f.detail
+    host = urlsplit(endpoint).hostname or ""
+    if host and host in f.detail:
+        return f.detail
+    return f"{endpoint}: {f.detail}"
+
+
 def render_sarif(
     results: List[ScanResult],
     scan_time: Optional[datetime] = None,
     rules: Optional[RuleRegistry] = None,
+    sarif_anchor: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Return a SARIF 2.1 document as a Python dict."""
+    """Return a SARIF 2.1 document as a Python dict.
+
+    ``sarif_anchor`` is the repository file that endpoint findings are anchored
+    to; it defaults to README.md.
+    """
+    anchor = sarif_anchor or DEFAULT_SARIF_ANCHOR
     registry = rules or RuleRegistry()
     rule_entries: Dict[str, dict] = {}
     run_results: List[dict] = []
@@ -158,11 +186,11 @@ def render_sarif(
         for f in result.findings:
             if f.rule_id not in rule_entries:
                 rule_entries[f.rule_id] = _rule_entry(f, registry)
-            location, extra = _location_for(f)
+            location, extra = _location_for(f, anchor)
             run_results.append({
                 "ruleId": f.rule_id,
                 "level": _SARIF_LEVEL.get(f.severity.value, "warning"),
-                "message": {"text": f.detail},
+                "message": {"text": _message_text(f, extra)},
                 "locations": [location],
                 "properties": {"ruleVersion": f.rule_version, **f.properties, **extra},
                 "partialFingerprints": {"sentinelFindingHash/v1": _partial_fingerprint(f)},
@@ -213,10 +241,13 @@ def render_sarif_string(
     indent: int = 2,
     scan_time: Optional[datetime] = None,
     rules: Optional[RuleRegistry] = None,
+    sarif_anchor: Optional[str] = None,
 ) -> str:
     """Return a SARIF document as a JSON string."""
     return json.dumps(
-        render_sarif(results, scan_time=scan_time, rules=rules), indent=indent, sort_keys=True
+        render_sarif(results, scan_time=scan_time, rules=rules, sarif_anchor=sarif_anchor),
+        indent=indent,
+        sort_keys=True,
     )
 
 

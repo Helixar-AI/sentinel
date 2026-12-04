@@ -218,7 +218,7 @@ sentinel scan --target https://mcp.example.com --modules pq \
   --sarif sentinel-pq.sarif.json --cbom sentinel-pq.cbom.json
 ```
 
-`--sarif` writes SARIF 2.1.0 in addition to whatever `--format` selects. `--cbom` writes a CycloneDX 1.6 JSON inventory of the cryptographic assets the pq module observed, and requires `pq` in `--modules`, as does `--discover`. `--fail-on` applies to pq findings like any other.
+`--sarif` writes SARIF 2.1.0 in addition to whatever `--format` selects. `--cbom` writes a CycloneDX 1.6 JSON inventory of the cryptographic assets the pq module observed, and requires `pq` in `--modules`, as does `--discover`. `--fail-on` applies to pq findings like any other. In SARIF, endpoint findings are anchored to a repository file (`--sarif-anchor`, default `README.md`) because GitHub Code Scanning accepts only file locations; the endpoint is in the result's logical location and its `endpoint` property.
 
 Config scans need only the Python package. Endpoint scans need the TLS helper.
 

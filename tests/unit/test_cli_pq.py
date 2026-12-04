@@ -1,5 +1,6 @@
 """CLI wiring for the pq module: options, dispatch, SARIF locations and the scope summary."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -206,6 +207,13 @@ def _sarif_for(results):
     return sarif_report.render_sarif(results)
 
 
+def _uris(doc):
+    return [
+        r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        for r in doc["runs"][0]["results"]
+    ]
+
+
 def test_sarif_endpoint_location_is_valid_uri_with_logical_location():
     cases = [
         ("https://mcp.example/mcp", "https://mcp.example:443/", "mcp.example:443"),
@@ -226,17 +234,50 @@ def test_sarif_endpoint_location_is_valid_uri_with_logical_location():
         target=TARGET,
         findings=[_finding("SEN-PQ-002", Severity.HIGH, loc, "endpoint") for loc, _, _ in cases],
     )
-    doc = _sarif_for([result])
-    for (location_text, uri, name), sarif_result in zip(cases, doc["runs"][0]["results"]):
-        location = sarif_result["locations"][0]
-        assert location["physicalLocation"]["artifactLocation"]["uri"] == uri
-        assert location["logicalLocations"] == [{"name": name, "kind": "resource"}]
-    assert result.findings[0].location == "https://mcp.example/mcp"
     validator = Draft7Validator(
         json.loads((SCHEMAS / "sarif-schema-2.1.0.json").read_text()),
         format_checker=Draft7Validator.FORMAT_CHECKER,
     )
-    assert list(validator.iter_errors(doc)) == []
+    for anchor, expected in ((None, "README.md"), ("docs/x.md", "docs/x.md")):
+        doc = sarif_report.render_sarif([result], sarif_anchor=anchor)
+        assert _uris(doc) == [expected] * len(cases)
+        assert not any(re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", uri) for uri in _uris(doc))
+        for (_, endpoint, name), sarif_result in zip(cases, doc["runs"][0]["results"]):
+            location = sarif_result["locations"][0]
+            assert location["logicalLocations"] == [{"name": name, "kind": "resource"}]
+            assert sarif_result["properties"]["endpoint"] == endpoint
+            assert sarif_result["message"]["text"] == f"{endpoint}: detail SEN-PQ-002"
+        assert list(validator.iter_errors(doc)) == []
+    # The finding's own location is untouched, and distinct endpoints stay distinct alerts.
+    assert result.findings[0].location == "https://mcp.example/mcp"
+    fingerprints = {
+        r["partialFingerprints"]["sentinelFindingHash/v1"] for r in doc["runs"][0]["results"]
+    }
+    assert len(fingerprints) == len(cases)
+
+
+def test_sarif_endpoint_message_not_prefixed_when_it_names_the_host():
+    finding = _finding("SEN-PQ-002", Severity.HIGH, "https://mcp.example/mcp", "endpoint")
+    finding.detail = "mcp.example does not offer hybrid key exchange"
+    doc = sarif_report.render_sarif([ScanResult(module="pq", target=TARGET, findings=[finding])])
+    assert doc["runs"][0]["results"][0]["message"]["text"] == finding.detail
+
+
+def test_sarif_anchor_threaded_to_format_sarif_and_side_output(stub_pq, tmp_path):
+    side = tmp_path / "side.sarif"
+    out = tmp_path / "out.sarif"
+    result = _invoke(
+        "--modules", "pq", "--target", TARGET, "--format", "sarif", "--output", str(out),
+        "--sarif", str(side), "--sarif-anchor", "docs/x.md", "--fail-on", "critical",
+    )
+    assert result.exit_code == 0
+    for path in (out, side):
+        assert set(_uris(json.loads(path.read_text()))) == {"docs/x.md"}
+    default = tmp_path / "default.sarif"
+    assert _invoke(
+        "--modules", "pq", "--target", TARGET, "--sarif", str(default), "--fail-on", "critical"
+    ).exit_code == 0
+    assert set(_uris(json.loads(default.read_text()))) == {"README.md"}
 
 
 def test_rich_and_plain_both_print_scope(capsys, monkeypatch):
@@ -338,11 +379,14 @@ def test_pq_sarif_validates_2_1_0_with_format_checker(tmp_path, monkeypatch):
         (
             r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
             r["locations"][0]["logicalLocations"][0]["name"],
+            r["properties"]["endpoint"],
         )
         for r in doc["runs"][0]["results"]
         if r["properties"]["location_kind"] == "endpoint"
     }
-    assert endpoint_locations == {("https://93.184.216.34:443/", "93.184.216.34:443")}
+    assert endpoint_locations == {
+        ("README.md", "93.184.216.34:443", "https://93.184.216.34:443/")
+    }
     by_kind = {}
     for r in doc["runs"][0]["results"]:
         by_kind[r["properties"]["location_kind"]] = r
