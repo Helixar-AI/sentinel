@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "backend": "go-crypto-tls",
+  "backend_version": "go1.26.4",
+  "helper_version": "0.1.0",
+  "host": "127.0.0.1",
+  "sni": "",
+  "port": 0,
+  "reachable": true,
+  "max_version": "TLS1.3",
+  "hybrid_only": {
+    "ok": true,
+    "version": "TLS1.3",
+    "group": "X25519MLKEM768",
+    "group_codepoint": 4588,
+    "cipher_suite": "TLS_AES_128_GCM_SHA256",
+    "error": "",
+    "failure_kind": ""
+  },
+  "mixed": {
+    "ok": true,
+    "version": "TLS1.3",
+    "group": "X25519MLKEM768",
+    "group_codepoint": 4588,
+    "cipher_suite": "TLS_AES_128_GCM_SHA256",
+    "error": "",
+    "failure_kind": ""
+  },
+  "chain_der_b64": [
+    "Zml4dHVyZSBjZXJ0aWZpY2F0ZSBERVI="
+  ],
+  "chain_verified": true,
+  "verify_error": "",
+  "error": ""
+}
