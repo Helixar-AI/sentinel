@@ -5,9 +5,12 @@ from unittest.mock import PropertyMock
 from cryptography import x509
 from cryptography.x509.oid import ObjectIdentifier
 
+from sentinel.core import Severity
 from sentinel.pq.assets import algorithm_asset
 from sentinel.pq.certs import evaluate_chain
-from sentinel.pq.classify import AlgClass, classify_tls_group
+from sentinel.pq.classify import AlgClass, SeverityPolicy, classify_tls_group
+from sentinel.pq.convert import convert
+from sentinel.rules import RuleRegistry
 from tests.unit.pq.helpers import load_pem_chain, make_chain, patch_sig_oid
 
 LOCATION = "127.0.0.1:443"
@@ -58,11 +61,11 @@ def test_sha1_signature_deprecated_without_issuer():
     assert ("sha1WithRSAEncryption", AlgClass.DEPRECATED) in _classes(findings[0])
 
 
-def test_signature_without_issuer_is_unknown():
-    _, findings = _evaluate(make_chain("p256"))
+def test_unmapped_signature_without_issuer_is_unknown():
+    leaf = patch_sig_oid(make_chain("p256")[0], "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.9")
+    _, findings = _evaluate([leaf])
     assert ("P-256", AlgClass.CLASSICAL_PRIORITY) in _classes(findings[0])
-    unknown = [c for c in findings[0].classifications if c.alg_class is AlgClass.UNKNOWN]
-    assert len(unknown) == 1
+    assert "signature 1.2.840.10045.4.3.9 (unknown)" in findings[0].detail
 
 
 def test_unknown_oid_cert_does_not_crash():
@@ -132,3 +135,36 @@ def test_unverified_chain_marked_and_reason_in_detail():
 
 def test_empty_chain_emits_nothing():
     assert _evaluate([]) == ([], [])
+
+
+def test_leaf_only_p256_names_the_signature_algorithm():
+    assets, findings = _evaluate(make_chain("p256"))
+    detail = findings[0].detail
+    assert "signature ECDSA-SHA256 (classical-interim)" in detail
+    assert "1.2.840.10045.4.3.2" not in detail
+    sig = [c for c in findings[0].classifications if c.algorithm == "ECDSA-SHA256"]
+    assert len(sig) == 1
+    assert sig[0].quantum_vulnerable and sig[0].security_bits is None
+    emitted = {a.bom_ref() for a in assets}
+    cert = next(a for a in assets if a.asset_type == "certificate")
+    assert dict(cert.refs)["signatureAlgorithm"] in emitted
+
+
+def test_leaf_only_rsa2048_names_the_signature_algorithm():
+    _, findings = _evaluate(make_chain("rsa2048"))
+    assert "signature RSA-SHA256 (classical-interim)" in findings[0].detail
+    assert "1.2.840.113549.1.1.11" not in findings[0].detail
+
+
+def test_signature_with_issuer_still_uses_the_issuer_key():
+    _, findings = _evaluate(make_chain("p256", "p384"))
+    leaf_line = findings[0].detail.split("; ")[0]
+    assert "signature P-384 (classical-interim)" in leaf_line
+    assert "ECDSA-SHA256" not in leaf_line
+
+
+def test_leaf_only_p384_keeps_004_at_low():
+    _, findings = _evaluate(make_chain("p384"))
+    finding = convert(findings[0], RuleRegistry(), SeverityPolicy.default())
+    assert finding is not None
+    assert finding.severity is Severity.LOW

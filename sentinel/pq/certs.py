@@ -31,6 +31,19 @@ _SHA1_SIGNATURES = {
     "1.2.840.10040.4.3": "dsa-with-SHA1",
 }
 
+# Common classical signature algorithms. The key size is not known from the OID alone, so
+# these take the lowest classical class, so naming a signature never raises a severity.
+# Used only when the issuer certificate is not available.
+_CLASSICAL_SIGNATURES = {
+    "1.2.840.113549.1.1.11": "RSA-SHA256",
+    "1.2.840.113549.1.1.12": "RSA-SHA384",
+    "1.2.840.113549.1.1.13": "RSA-SHA512",
+    "1.2.840.113549.1.1.10": "RSA-PSS",
+    "1.2.840.10045.4.3.2": "ECDSA-SHA256",
+    "1.2.840.10045.4.3.3": "ECDSA-SHA384",
+    "1.2.840.10045.4.3.4": "ECDSA-SHA512",
+}
+
 
 class _Cert:
     """One chain entry: its key classification and, if loadable, its SPKI fingerprint."""
@@ -81,6 +94,13 @@ def _classify_signature(entry: _Cert, issuer: Optional[_Cert]) -> Classification
         return from_oid
     if issuer is not None and issuer.cert is not None:
         return issuer.key
+    if oid in _CLASSICAL_SIGNATURES:
+        return Classification(
+            AlgClass.CLASSICAL_INTERIM,
+            _CLASSICAL_SIGNATURES[oid],
+            Usage.SIGNATURE,
+            quantum_vulnerable=True,
+        )
     return Classification(AlgClass.UNKNOWN, oid, Usage.SIGNATURE)
 
 
